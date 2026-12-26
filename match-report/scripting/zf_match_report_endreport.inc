@@ -230,6 +230,13 @@ void ZMR_EndReport_PrintChatToRecipient(int recipient, int stamp)
 		Format(title, sizeof(title), "Match report [#%d] BETA", stamp);
 	}
 
+	char duration[16];
+	if (ZMR_FormatMatchDuration(duration, sizeof(duration)))
+	{
+		Format(title, sizeof(title), "%s \xC2\xB7 %s %s", title,
+			ZMR_EndReport_ClientPrefersItalian(recipient) ? "Durata" : "Duration", duration);
+	}
+
 	Format(statsLine, sizeof(statsLine), "Tank %s \xC2\xB7 Special infected %s \xC2\xB7 Common %s",
 		tBuf, siBuf, cBuf);
 	Format(title, sizeof(title), "\x03%s %s\x01", ZMR_END_CHAT_TAG, title);
@@ -588,7 +595,16 @@ void ZMR_EndReport_PrintConsoleToRecipient(int recipient, int stamp)
 		mode[0] = mode[0] - 32;
 	}
 
-	Format(title, sizeof(title), "%s   plugin %s", mode, PLUGIN_VERSION);
+	char duration[16];
+	if (ZMR_FormatMatchDuration(duration, sizeof(duration)))
+	{
+		Format(title, sizeof(title), "%s   duration %s   plugin %s", mode, duration, PLUGIN_VERSION);
+	}
+	else
+	{
+		Format(title, sizeof(title), "%s   plugin %s", mode, PLUGIN_VERSION);
+	}
+
 	ZMR_EndReport_CenterLine(title, line, sizeof(line), ZMR_END_CON_WIDTH);
 	PrintToConsole(recipient, "%s", line);
 	PrintToConsole(recipient, "%s", dash);

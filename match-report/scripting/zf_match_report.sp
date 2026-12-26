@@ -25,7 +25,7 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-#define PLUGIN_VERSION "0.1.82"
+#define PLUGIN_VERSION "0.1.83"
 
 // VotePass details for a passed restart vote. The engine log says "RestartGame", but the
 // message measured in game (Survival) is restart_chapter; restart_game is
@@ -118,7 +118,8 @@ enum struct ZMR_TankChatRow
 #define ZMR_TANK_DEATH_CHAT_NAME_CAP_PX 110
 
 // 6: authoritative round_end dump carries match=<n> in the header and a closing "METRIC end match=<n>".
-#define ZMR_SCHEMA_VERSION 6
+// 7: the round header ends with duration=<seconds> when the start of the match is known.
+#define ZMR_SCHEMA_VERSION 7
 
 // Hunter deadstop/skeet: correlate shove within this window (seconds).
 #define ZMR_HUNTER_SHOVE_CORRELATE_SEC 1.25
@@ -155,6 +156,9 @@ Handle g_hDebugClockTimer = null;
 Handle g_hDebugClockChatFallbackTimer = null;
 Handle g_hPendingTankDeathChatTimer[ZMR_MAX_TANK_TRACKING_SLOTS];
 int g_iMapStartUnix;
+// Game time of the start of the match, and its length once ended; negative = unknown.
+float g_fMatchStartTime = -1.0;
+int g_iMatchDurationSec = -1;
 int g_iDebugClockAnchorUnix;
 bool g_bAutoRoundEndChatDumpSentThisRound;
 bool g_bSurvivalTimedRoundBegun;
@@ -871,6 +875,7 @@ public void Event_SurvivalRoundStart(Event event, const char[] name, bool dontBr
 			LogMessage("[zf_mr] survival_round_start — no stat reset (zf_mr_reset_on_survival_start=0)");
 		}
 
+		ZMR_MatchClockStart();
 		return;
 	}
 
@@ -891,6 +896,59 @@ public void Event_SurvivalRoundStart(Event event, const char[] name, bool dontBr
 	}
 
 	ZMR_ResetRoundWithTrace("survival_round_start");
+	ZMR_MatchClockStart();
+}
+
+// Outside Survival the match starts when the first survivor leaves the safe area;
+// Survival has its own start event (survival_round_start).
+public void L4D_OnFirstSurvivorLeftSafeArea_Post(int client)
+{
+	if (!ZMR_IsSurvivalGameMode() && g_fMatchStartTime < 0.0)
+	{
+		ZMR_MatchClockStart();
+	}
+}
+
+void ZMR_MatchClockStart()
+{
+	g_fMatchStartTime = GetGameTime();
+	g_iMatchDurationSec = -1;
+}
+
+// The first round_end of a match fixes its length: later ones must not stretch it.
+void ZMR_MatchClockStop()
+{
+	if (g_fMatchStartTime < 0.0 || g_iMatchDurationSec >= 0)
+	{
+		return;
+	}
+
+	float elapsed = GetGameTime() - g_fMatchStartTime;
+	g_iMatchDurationSec = elapsed > 0.0 ? RoundToFloor(elapsed) : 0;
+}
+
+// "12:34", or "1:02:03" from one hour up. False, and empty text, when the length is unknown.
+bool ZMR_FormatMatchDuration(char[] dest, int destLen)
+{
+	dest[0] = '\0';
+	if (g_iMatchDurationSec < 0)
+	{
+		return false;
+	}
+
+	int hours = g_iMatchDurationSec / 3600;
+	int minutes = (g_iMatchDurationSec % 3600) / 60;
+	int seconds = g_iMatchDurationSec % 60;
+	if (hours > 0)
+	{
+		Format(dest, destLen, "%d:%02d:%02d", hours, minutes, seconds);
+	}
+	else
+	{
+		Format(dest, destLen, "%d:%02d", minutes, seconds);
+	}
+
+	return true;
 }
 
 public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
@@ -991,6 +1049,7 @@ public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
 
 	g_bEndChatSequenceActive = true;
 	g_bRoundStatsFrozen = true;
+	ZMR_MatchClockStop();
 	ZMR_CancelPendingTankDeathChats();
 	ZMR_ScheduleDeferredRoundEndChatDump();
 }
@@ -1844,6 +1903,8 @@ public Action Cmd_MrDump(int client, int args)
 void ZMR_ResetRound(bool resetDeliveryFlags = true)
 {
 	g_bRoundStatsFrozen = false;
+	g_fMatchStartTime = -1.0;
+	g_iMatchDurationSec = -1;
 	g_iTanksSpawnedThisRound = 0;
 	for (int t = 0; t < g_iTankInstanceCount; t++)
 	{
@@ -4093,15 +4154,21 @@ void ZMR_PrintTankDeathChatRow(int recipient, const char[] label, int eff, int p
 void ZMR_DumpMetricsToLog(const char[] trigger, int matchId = 0)
 {
 	LogMessage("%s", ZMR_METRIC_DUMP_SEPARATOR);
+	char duration[32];
+	if (g_iMatchDurationSec >= 0)
+	{
+		Format(duration, sizeof(duration), " | duration=%d", g_iMatchDurationSec);
+	}
+
 	if (matchId > 0)
 	{
-		LogMessage("[zf_mr] METRIC round v%s | tanks:%d | schema:%d | trigger=%s | match=%d",
-			PLUGIN_VERSION, g_iTanksSpawnedThisRound, ZMR_SCHEMA_VERSION, trigger, matchId);
+		LogMessage("[zf_mr] METRIC round v%s | tanks:%d | schema:%d | trigger=%s | match=%d%s",
+			PLUGIN_VERSION, g_iTanksSpawnedThisRound, ZMR_SCHEMA_VERSION, trigger, matchId, duration);
 	}
 	else
 	{
-		LogMessage("[zf_mr] METRIC round v%s | tanks:%d | schema:%d | trigger=%s",
-			PLUGIN_VERSION, g_iTanksSpawnedThisRound, ZMR_SCHEMA_VERSION, trigger);
+		LogMessage("[zf_mr] METRIC round v%s | tanks:%d | schema:%d | trigger=%s%s",
+			PLUGIN_VERSION, g_iTanksSpawnedThisRound, ZMR_SCHEMA_VERSION, trigger, duration);
 	}
 
 	int maxNameW = 0;
